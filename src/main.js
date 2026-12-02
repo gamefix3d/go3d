@@ -1,4 +1,5 @@
 import './style.css';
+import { showEndgame, hideEndgame } from './endgame.js';
 import { BLACK, WHITE, GoGame, chooseGoMove } from './go-engine.js';
 import { GoRenderer } from './renderer.js';
 import { BOARD_THEMES, STONE_STYLES, loadThemePrefs, saveThemePrefs } from './themes.js';
@@ -7,6 +8,7 @@ let prefs = loadThemePrefs();
 const game = new GoGame(9, 6.5);
 let mode = 'ai';
 let aiBusy = false;
+let endgameShown = false;
 
 const statusPill = document.getElementById('status-pill');
 const capturePill = document.getElementById('capture-pill');
@@ -46,7 +48,24 @@ function render() {
     statusPill.textContent = sc.winner === BLACK ? 'Black wins!' : 'White wins!';
     scoreBox.classList.remove('hidden');
     scoreBox.innerHTML = `<strong>Final Score (6.5 komi):</strong> Black ${sc.black} · White ${sc.white}`;
+    if (!endgameShown) {
+      endgameShown = true;
+      const winName = sc.winner === BLACK ? 'Black' : 'White';
+      const humanWon = mode === 'pvp' || sc.winner === BLACK;
+      showEndgame({
+        container: document.getElementById('board').parentElement,
+        outcome: humanWon ? 'win' : 'loss',
+        title: humanWon ? `${winName} Wins!` : 'Defeat',
+        subtitle: `Final Score (6.5 komi)`,
+        stats: [
+          { label: 'Black', value: String(sc.black) },
+          { label: 'White', value: String(sc.white) },
+        ],
+        onPlayAgain: () => document.getElementById('btn-reset').click(),
+      });
+    }
   } else {
+    endgameShown = false;
     scoreBox.classList.add('hidden');
     statusPill.textContent = game.turn === BLACK ? 'Black to play' : 'White to play';
   }
@@ -65,6 +84,8 @@ document.getElementById('btn-undo').addEventListener('click', () => {
   render();
 });
 document.getElementById('btn-reset').addEventListener('click', () => {
+  hideEndgame(document.getElementById('board').parentElement);
+  endgameShown = false;
   aiBusy = false;
   game.reset(Number(sizeSelect.value));
   renderer.setSize(game.size);
