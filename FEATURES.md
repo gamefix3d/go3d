@@ -5,6 +5,7 @@
 
 ## Online (P2P) play
 - Pick **Online** in the Match Setup mode selector. One player clicks **Host a game** and shares the 6-character room code or the invite link (`?join=CODE`); the other pastes the code (or opens the link) and joins. Moves travel browser-to-browser over WebRTC; the PeerJS cloud broker is only used for the handshake.
+- **Same-network (LAN) play + QR codes**: in the Online panel pick `Same network` for a serverless game on the same Wi-Fi/LAN (no matchmaking server — a direct WebRTC link using local addresses only). The host taps `Host on this network` and shows a QR code (or sends the link/code); the guest scans it with a phone camera (or pastes it), then shows a reply QR/code that the host scans or pastes under `Connect`. QR codes open in a modal on demand (also available for Internet room invites), the in-app `Scan QR` uses the camera (BarcodeDetector or jsQR) with an `Open image` fallback, and wrong/foreign/expired codes give friendly errors without ending the session. Needs both devices on the same network (guest/AP-isolated Wi-Fi blocks it).
 - Host plays Black and moves first, the guest plays White (the guest's camera starts from the White side).
 - Synced: stone placement, passes, game end after two consecutive passes (both sides compute the same Chinese area score), new games.
 - The host's board size (and komi, fixed at 6.5) is authoritative: the host sends it on connect and on every new game; the guest's size selector becomes read-only and mirrors it.

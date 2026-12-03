@@ -14,3 +14,6 @@
 - **[Low]** Rematch with side swap (alternate who moves first).
 - **[Low]** Spectators for a hosted room.
 - **[Medium]** Online: agree on dead stones before scoring; resign button; selectable board size / komi proposed by the guest.
+- **[Medium]** Online/LAN: installable offline build (PWA service worker) so a LAN game works without internet once the page is cached
+- **[Low]** Online/LAN: automatic nearby-player discovery via an optional tiny local relay app (browsers cannot broadcast or listen on LAN sockets)
+- **[Low]** Online/LAN: optional TURN/relay fallback when direct local candidates are blocked (mDNS-hiding or isolated Wi-Fi)
