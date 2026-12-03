@@ -1,14 +1,23 @@
 import './style.css';
+import Peer from 'peerjs';
 import { showEndgame, hideEndgame } from './endgame.js';
 import { BLACK, WHITE, GoGame, chooseGoMove } from './go-engine.js';
+import { P2PSession, readJoinCodeFromUrl } from './p2p-core.js';
+import { mountP2PPanel } from './p2p-ui.js';
+import {
+  buildSetup, canApplyRemoteMove, canApplyRemotePass, parseRemoteMove, parseSetup, sideForRole, sideName, snapshotGame,
+} from './online.js';
 import { GoRenderer } from './renderer.js';
 import { BOARD_THEMES, STONE_STYLES, loadThemePrefs, saveThemePrefs } from './themes.js';
 
 let prefs = loadThemePrefs();
 const game = new GoGame(9, 6.5);
-let mode = 'ai';
+let mode = 'ai'; // 'ai' | 'local' | 'online'
 let aiBusy = false;
+let aiToken = 0;
 let endgameShown = false;
+let mySide = BLACK; // online: host = Black (moves first), guest = White
+let toastTimer = null;
 
 const statusPill = document.getElementById('status-pill');
 const capturePill = document.getElementById('capture-pill');
@@ -17,21 +26,56 @@ const sizeSelect = document.getElementById('size-select');
 const modeSelect = document.getElementById('mode-select');
 const themeBoard = document.getElementById('theme-board');
 const themeStones = document.getElementById('theme-stones');
+const toastEl = document.getElementById('toast');
+const resetBtn = document.getElementById('btn-reset');
+
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2600);
+}
+
+const p2p = new P2PSession({ gameId: 'go3d', PeerCtor: Peer });
+const p2pPanel = mountP2PPanel(document.getElementById('p2p-panel'), p2p, {
+  roleHint: (role) => (role === 'host' ? 'You play Black (first)' : 'You play White'),
+});
+
+// Local input is allowed only on the local player's turn (online: also only while connected).
+function canLocalAct() {
+  if (aiBusy || game.over) return false;
+  if (mode === 'ai') return game.turn === BLACK;
+  if (mode === 'online') return p2p.connected && game.turn === mySide;
+  return true;
+}
 
 const renderer = new GoRenderer(document.getElementById('board'), 9, prefs, (r, c) => {
-  if (aiBusy || game.over) return;
-  if (mode === 'ai' && game.turn !== BLACK) return;
-  if (game.play(r, c).ok) {
-    render();
-    if (mode === 'ai' && !game.over) triggerAI();
-  }
+  if (!canLocalAct()) return;
+  if (doPlay(r, c) && mode === 'ai' && !game.over) triggerAI();
 });
 renderer.renderLoop();
 window.addEventListener('resize', () => renderer.resize());
 
+// `remote` moves arrive from the opponent and are never echoed back.
+function doPlay(r, c, { remote = false } = {}) {
+  if (!game.play(r, c).ok) return false;
+  render();
+  if (mode === 'online' && !remote) p2p.send('move', { r, c });
+  return true;
+}
+
+function doPass({ remote = false } = {}) {
+  if (!game.pass()) return false;
+  render();
+  if (mode === 'online' && !remote) p2p.send('pass', null);
+  return true;
+}
+
 function triggerAI() {
   aiBusy = true;
+  const token = aiToken;
   setTimeout(() => {
+    if (token !== aiToken) return;
     const mv = chooseGoMove(game, WHITE);
     if (mv) game.play(mv.r, mv.c);
     else game.pass();
@@ -47,52 +91,137 @@ function render() {
     const sc = game.scoreGame();
     statusPill.textContent = sc.winner === BLACK ? 'Black wins!' : 'White wins!';
     scoreBox.classList.remove('hidden');
-    scoreBox.innerHTML = `<strong>Final Score (6.5 komi):</strong> Black ${sc.black} · White ${sc.white}`;
+    scoreBox.innerHTML = `<strong>Final Score (${game.komi} komi):</strong> Black ${sc.black} · White ${sc.white}`;
     if (!endgameShown) {
       endgameShown = true;
       const winName = sc.winner === BLACK ? 'Black' : 'White';
-      const humanWon = mode === 'pvp' || sc.winner === BLACK;
+      const humanWon = mode === 'local' || (mode === 'online' ? sc.winner === mySide : sc.winner === BLACK);
       showEndgame({
         container: document.getElementById('board').parentElement,
         outcome: humanWon ? 'win' : 'loss',
         title: humanWon ? `${winName} Wins!` : 'Defeat',
-        subtitle: `Final Score (6.5 komi)`,
+        subtitle: `Final Score (${game.komi} komi)`,
         stats: [
           { label: 'Black', value: String(sc.black) },
           { label: 'White', value: String(sc.white) },
         ],
-        onPlayAgain: () => document.getElementById('btn-reset').click(),
+        onPlayAgain: () => resetBtn.click(),
       });
     }
   } else {
     endgameShown = false;
     scoreBox.classList.add('hidden');
-    statusPill.textContent = game.turn === BLACK ? 'Black to play' : 'White to play';
+    const turnName = game.turn === BLACK ? 'Black' : 'White';
+    if (mode !== 'online') statusPill.textContent = `${turnName} to play`;
+    else if (!p2p.connected) statusPill.textContent = 'Online · not connected';
+    else statusPill.textContent = game.turn === mySide ? `Your move (${turnName})` : `Opponent's move (${turnName})`;
   }
 }
 
 document.getElementById('btn-pass').addEventListener('click', () => {
-  if (aiBusy || game.over) return;
-  game.pass();
-  render();
+  if (!canLocalAct()) return;
+  doPass();
   if (mode === 'ai' && !game.over && game.turn === WHITE) triggerAI();
 });
 document.getElementById('btn-undo').addEventListener('click', () => {
+  if (mode === 'online') { showToast('Undo is not available in online play'); return; }
   if (aiBusy) return;
   game.undo();
   if (mode === 'ai' && game.turn === WHITE) game.undo();
   render();
 });
-document.getElementById('btn-reset').addEventListener('click', () => {
+
+// Single place that (re)starts a game; online setup (size, komi) comes from the host.
+function startGame({ size = game.size, komi = game.komi, toast } = {}) {
   hideEndgame(document.getElementById('board').parentElement);
   endgameShown = false;
   aiBusy = false;
-  game.reset(Number(sizeSelect.value));
+  aiToken += 1;
+  game.komi = komi;
+  game.reset(size);
+  sizeSelect.value = String(game.size);
   renderer.setSize(game.size);
   render();
+  if (toast) showToast(toast);
+}
+
+function updateSizeLock() {
+  // The host's board size is authoritative, so the guest's selector only mirrors it.
+  sizeSelect.disabled = mode === 'online' && p2p.connected && p2p.role === 'guest';
+}
+
+function hostNewGame(toast) {
+  startGame({ size: game.size, komi: game.komi, toast });
+  p2p.send('newgame', buildSetup(game));
+}
+
+resetBtn.addEventListener('click', () => {
+  if (mode === 'online' && p2p.connected) {
+    if (p2p.role === 'host') hostNewGame();
+    else { p2p.send('newgame', null); showToast('Asked the host to start a new game'); }
+    return;
+  }
+  startGame({ size: Number(sizeSelect.value) });
 });
-sizeSelect.addEventListener('change', () => document.getElementById('btn-reset').click());
-modeSelect.addEventListener('change', () => { mode = modeSelect.value; document.getElementById('btn-reset').click(); });
+sizeSelect.addEventListener('change', () => {
+  if (mode === 'online' && p2p.connected) {
+    if (p2p.role !== 'host') { sizeSelect.value = String(game.size); return; }
+    startGame({ size: Number(sizeSelect.value), komi: game.komi });
+    p2p.send('newgame', buildSetup(game));
+    return;
+  }
+  startGame({ size: Number(sizeSelect.value) });
+});
+
+function setMode(next, { toast } = {}) {
+  if (mode === 'online' && next !== 'online' && p2p.active) p2p.close();
+  mode = next;
+  modeSelect.value = next;
+  mySide = BLACK;
+  renderer.setPerspective(false);
+  p2pPanel.setVisible(next === 'online');
+  updateSizeLock();
+  startGame({ size: Number(sizeSelect.value), toast });
+}
+modeSelect.addEventListener('change', () => setMode(modeSelect.value));
+
+// Online (P2P): the host (Black) decides the setup; every remote payload is validated before it is applied.
+p2p.on('connect', ({ role }) => {
+  if (mode !== 'online') return;
+  mySide = sideForRole(role);
+  renderer.setPerspective(mySide === WHITE);
+  updateSizeLock();
+  startGame({ size: game.size, komi: game.komi, toast: `Connected — you play ${sideName(mySide)}` });
+  if (role === 'host') p2p.send('init', buildSetup(game));
+});
+p2p.on('message', ({ t, d }) => {
+  if (mode !== 'online') return;
+  try {
+    if (t === 'init') {
+      const setup = p2p.role === 'guest' ? parseSetup(d) : null;
+      if (setup) startGame({ ...setup });
+    } else if (t === 'newgame') {
+      if (p2p.role === 'host') hostNewGame('Opponent started a new game');
+      else {
+        const setup = parseSetup(d);
+        if (setup) startGame({ ...setup, toast: 'New game started' });
+      }
+    } else if (t === 'move') {
+      const mv = parseRemoteMove(d, game.size);
+      if (mv && canApplyRemoteMove(game, mySide, mv)) doPlay(mv.r, mv.c, { remote: true });
+    } else if (t === 'pass') {
+      if (canApplyRemotePass(game, mySide)) doPass({ remote: true });
+    }
+  } catch (err) {
+    console.error('[go3d] bad remote message', err);
+  }
+});
+p2p.on('state', () => { updateSizeLock(); render(); });
+p2p.on('disconnect', ({ reason }) => {
+  if (mode === 'online' && reason !== 'local') showToast('Opponent disconnected');
+  updateSizeLock();
+  render();
+});
 
 for (const t of BOARD_THEMES) {
   const o = document.createElement('option'); o.value = t.id; o.textContent = t.name; if (t.id === prefs.boardId) o.selected = true; themeBoard.appendChild(o);
@@ -114,3 +243,22 @@ for (const tab of document.querySelectorAll('[data-tab]')) {
 }
 
 render();
+
+// Automation hook used by end-to-end tests (only active with ?e2e in the URL).
+if (new URLSearchParams(window.location.search).has('e2e')) {
+  window.__gf3d = {
+    p2p,
+    game,
+    playMove: (r, c) => canLocalAct() && doPlay(r, c),
+    pass: () => canLocalAct() && doPass(),
+    snapshot: () => snapshotGame(game),
+    getMode: () => mode,
+    getMySide: () => mySide,
+  };
+}
+
+const initialJoinCode = readJoinCodeFromUrl(window.location.search);
+if (initialJoinCode) {
+  setMode('online');
+  p2p.join(initialJoinCode);
+}

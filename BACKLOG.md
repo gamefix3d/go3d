@@ -2,3 +2,15 @@
 - **[High]** 19×19 full board option and dead-stone marking before final score.
 - **[Medium]** MCTS / Monte Carlo playout AI for stronger 13×13 play.
 - **[Low]** SGF export/import.
+- **[Medium]** TURN relay fallback for strict NATs / corporate networks (today only STUN is used).
+- **[Medium]** Reconnect / resume a dropped game (re-send a state snapshot after reconnecting).
+- **[Low]** In-game chat and quick emotes.
+- **[Low]** Rematch with side swap (alternate who moves first).
+- **[Low]** Spectators for a hosted room.
+- **[Medium]** Online: agree on dead stones before scoring; resign button; selectable board size / komi proposed by the guest.
+- **[Medium]** TURN relay fallback for strict NATs / corporate networks (today only STUN is used).
+- **[Medium]** Reconnect / resume a dropped game (re-send a state snapshot after reconnecting).
+- **[Low]** In-game chat and quick emotes.
+- **[Low]** Rematch with side swap (alternate who moves first).
+- **[Low]** Spectators for a hosted room.
+- **[Medium]** Online: agree on dead stones before scoring; resign button; selectable board size / komi proposed by the guest.

@@ -173,6 +173,12 @@ export class GoRenderer {
     }
   }
 
+  // Online guests play White, so their camera looks from the White side of the board.
+  setPerspective(fromWhite) {
+    this.camera.position.set(0, 10.5, fromWhite ? -8.2 : 8.2);
+    this.controls.update();
+  }
+
   setSize(size) {
     this.size = size;
     this._buildBoard();
