@@ -1,4 +1,5 @@
 import './style.css';
+import './focus.js';
 import Peer from 'peerjs';
 import { showEndgame, hideEndgame } from './endgame.js';
 import { BLACK, WHITE, GoGame, chooseGoMove } from './go-engine.js';
@@ -8,6 +9,7 @@ import {
   buildSetup, canApplyRemoteMove, canApplyRemotePass, parseRemoteMove, parseSetup, sideForRole, sideName, snapshotGame,
 } from './online.js';
 import { GoRenderer } from './renderer.js';
+import { sfx } from './sfx.js';
 import { BOARD_THEMES, STONE_STYLES, loadThemePrefs, saveThemePrefs } from './themes.js';
 
 let prefs = loadThemePrefs();
@@ -56,9 +58,21 @@ const renderer = new GoRenderer(document.getElementById('board'), 9, prefs, (r, 
 renderer.renderLoop();
 window.addEventListener('resize', () => renderer.resize());
 
+function sfxStone(color, captured) {
+  sfx.play('stone', { rate: color === BLACK ? 0.95 : 1.05 });
+  for (let i = 0; i < Math.min(captured, 6); i++) sfx.play('pop', { delay: 0.08 + i * 0.07, throttleMs: 0, rate: 1 + i * 0.04 });
+  if (captured >= 3) sfx.play('chime', { delay: 0.12 + Math.min(captured, 6) * 0.07, vol: 0.6 });
+}
+
 // `remote` moves arrive from the opponent and are never echoed back.
 function doPlay(r, c, { remote = false } = {}) {
-  if (!game.play(r, c).ok) return false;
+  const color = game.turn;
+  const res = game.play(r, c);
+  if (!res.ok) {
+    if (!remote) sfx.play('error', { vol: 0.6 });
+    return false;
+  }
+  sfxStone(color, res.captured);
   render();
   if (mode === 'online' && !remote) p2p.send('move', { r, c });
   return true;
@@ -66,6 +80,7 @@ function doPlay(r, c, { remote = false } = {}) {
 
 function doPass({ remote = false } = {}) {
   if (!game.pass()) return false;
+  sfx.play('tick');
   render();
   if (mode === 'online' && !remote) p2p.send('pass', null);
   return true;
@@ -77,8 +92,11 @@ function triggerAI() {
   setTimeout(() => {
     if (token !== aiToken) return;
     const mv = chooseGoMove(game, WHITE);
-    if (mv) game.play(mv.r, mv.c);
-    else game.pass();
+    if (mv) {
+      const res = game.play(mv.r, mv.c);
+      sfxStone(WHITE, res.captured);
+    } else if (game.pass()) sfx.play('tick');
+    if (!game.over) sfx.play('turn', { vol: 0.5, delay: 0.2 });
     aiBusy = false;
     render();
   }, 260);
@@ -128,6 +146,7 @@ document.getElementById('btn-undo').addEventListener('click', () => {
   if (aiBusy) return;
   game.undo();
   if (mode === 'ai' && game.turn === WHITE) game.undo();
+  sfx.play('slide');
   render();
 });
 
@@ -139,6 +158,7 @@ function startGame({ size = game.size, komi = game.komi, toast } = {}) {
   aiToken += 1;
   game.komi = komi;
   game.reset(size);
+  sfx.play('shuffle', { vol: 0.7 });
   sizeSelect.value = String(game.size);
   renderer.setSize(game.size);
   render();
